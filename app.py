@@ -348,7 +348,19 @@ section[data-testid="stSidebar"] h3, section[data-testid="stSidebar"] label,
 section[data-testid="stSidebar"] p, section[data-testid="stSidebar"] span {color: white;}
 section[data-testid="stSidebar"] div[data-baseweb="select"] *,
 section[data-testid="stSidebar"] div[data-baseweb="input"] *,
-section[data-testid="stSidebar"] input {color: #1f2a37 !important;}
+section[data-testid="stSidebar"] div[data-baseweb="base-input"] *,
+section[data-testid="stSidebar"] div[data-testid="stDateInput"] *,
+section[data-testid="stSidebar"] input {
+    color: #1f2a37 !important; -webkit-text-fill-color: #1f2a37 !important;
+}
+section[data-testid="stSidebar"] input,
+section[data-testid="stSidebar"] div[data-baseweb="input"],
+section[data-testid="stSidebar"] div[data-baseweb="base-input"],
+section[data-testid="stSidebar"] div[data-baseweb="select"] > div {background-color: white !important;}
+section[data-testid="stSidebar"] div[data-testid="stDateInput"] label,
+section[data-testid="stSidebar"] div[data-testid="stDateInput"] label * {
+    color: white !important; -webkit-text-fill-color: white !important;
+}
 .logo-lateral {text-align: center; padding: 8px 0 14px 0; border-bottom: 1px solid rgba(255,255,255,.2);
                margin-bottom: 10px;}
 .logo-lateral .ico {font-size: 2.6rem;}
