@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import altair as alt
 import pydeck as pdk
 import requests
 import streamlit as st
@@ -154,30 +155,66 @@ def nivel_de_riesgo(mm):
     return NIVELES[-1][0], NIVELES[-1][3]
 
 
+
+def hexa(color):
+    return "#{:02x}{:02x}{:02x}".format(*color)
+
+
+# ----------------------------------------------------------------------------
+# Estilo visual
+# ----------------------------------------------------------------------------
+st.markdown("""
+<style>
+.block-container {padding-top: 1.5rem; padding-bottom: 2rem;}
+.hero {
+    background: linear-gradient(120deg, #1d3557 0%, #2a6f97 55%, #e07a2f 100%);
+    border-radius: 18px; padding: 28px 34px; color: white; margin-bottom: 1.2rem;
+}
+.hero h1 {color: white; font-size: 2.1rem; margin: 0 0 .3rem 0; padding: 0;}
+.hero p {color: #e8eef4; font-size: 1.02rem; margin: 0;}
+.hero .chips {margin-top: 14px;}
+.hero .chip {
+    display: inline-block; background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.3);
+    border-radius: 999px; padding: 4px 12px; margin: 0 6px 6px 0; font-size: .85rem;
+}
+.tarjeta {
+    background: white; border-radius: 14px; padding: 16px 18px;
+    box-shadow: 0 1px 4px rgba(15,30,50,.08); border-left: 6px solid var(--c);
+}
+.tarjeta .num {font-size: 2rem; font-weight: 700; color: #1f2a37; line-height: 1.1;}
+.tarjeta .txt {font-size: .9rem; color: #5b6b7b;}
+.tarjeta .rango {font-size: .78rem; color: var(--c); font-weight: 600;}
+.leyenda {display: flex; flex-wrap: wrap; gap: 16px; font-size: .88rem; color: #3d4b59; margin-top: 6px;}
+.leyenda span.punto {display: inline-block; width: 12px; height: 12px; border-radius: 50%;
+                     margin-right: 6px; vertical-align: middle;}
+.leyenda span.linea {display: inline-block; width: 22px; height: 4px; border-radius: 2px;
+                     margin-right: 6px; vertical-align: middle; background: #286ec8;}
+.paso {background: white; border-radius: 14px; padding: 16px 18px; height: 100%;
+       box-shadow: 0 1px 4px rgba(15,30,50,.08);}
+.paso .n {display: inline-block; width: 30px; height: 30px; border-radius: 50%; background: #e07a2f;
+          color: white; font-weight: 700; text-align: center; line-height: 30px; margin-bottom: 8px;}
+</style>
+""", unsafe_allow_html=True)
+
 # ----------------------------------------------------------------------------
 # Barra lateral
 # ----------------------------------------------------------------------------
 pozos, es_ejemplo = cargar_pozos()
 hoy = date.today()
 
-st.sidebar.title("🌧️ Consulta")
-fecha = st.sidebar.date_input("Fecha a consultar", value=hoy, min_value=date(1990, 1, 1),
-                              max_value=hoy + timedelta(days=15), format="DD/MM/YYYY")
-ventana = st.sidebar.slider("Días de lluvia acumulada (hasta la fecha)", 1, 7, 3,
+st.sidebar.markdown("## 🔎 Consulta")
+fecha = st.sidebar.date_input("📅 Fecha", value=hoy, min_value=date(1990, 1, 1),
+                              max_value=hoy + timedelta(days=15), format="DD/MM/YYYY",
+                              help="Podés elegir fechas pasadas o hasta 15 días adelante (pronóstico).")
+ventana = st.sidebar.slider("🌧️ Días de lluvia acumulada", 1, 7, 3,
                             help="Los caminos de tierra se ven afectados por la lluvia de varios días seguidos.")
 empresas = sorted(pozos["empresa"].dropna().unique())
-filtro_emp = st.sidebar.multiselect("Empresa", empresas, placeholder="Todas")
-ver_rios = st.sidebar.checkbox("Mostrar ríos y caudales", value=True)
-
+filtro_emp = st.sidebar.multiselect("🏢 Empresa", empresas, placeholder="Todas las empresas")
+st.sidebar.markdown("## 🗺️ Mapa")
+estilo = st.sidebar.radio("Estilo del mapa", ["Claro", "Oscuro", "Calles"], horizontal=True)
+ver_rios = st.sidebar.toggle("Mostrar ríos y caudales", value=True)
 st.sidebar.markdown("---")
-st.sidebar.markdown("**Niveles de riesgo (lluvia acumulada)**")
-for nombre, desde, hasta, color in NIVELES:
-    rango = f"≥ {desde:.0f} mm" if hasta > 1e8 else f"{desde:.0f}–{hasta:.0f} mm"
-    st.sidebar.markdown(
-        f"<span style='color:rgb({color[0]},{color[1]},{color[2]})'>●</span> {nombre}: {rango}",
-        unsafe_allow_html=True)
-st.sidebar.markdown("---")
-st.sidebar.info("**El Niño:** en años Niño la Patagonia norte suele tener más lluvias de primavera "
+st.sidebar.info("🌊 **El Niño:** en años Niño la Patagonia norte suele tener más lluvias de primavera "
                 "y verano. Consultá el estado actual en el informe ENSO del SMN.")
 
 if filtro_emp:
@@ -190,97 +227,186 @@ if pozos.empty:
 # Cálculo del riesgo
 # ----------------------------------------------------------------------------
 pozos = pozos.copy()
-pozos["celda_lat"] = (pozos["lat"] / TAMANIO_CELDA).round() * TAMANIO_CELDA
-pozos["celda_lon"] = (pozos["lon"] / TAMANIO_CELDA).round() * TAMANIO_CELDA
-celdas = tuple(sorted(set(zip(pozos["celda_lat"].round(4), pozos["celda_lon"].round(4)))))
-pozos["celda_lat"] = pozos["celda_lat"].round(4)
-pozos["celda_lon"] = pozos["celda_lon"].round(4)
+pozos["celda_lat"] = ((pozos["lat"] / TAMANIO_CELDA).round() * TAMANIO_CELDA).round(4)
+pozos["celda_lon"] = ((pozos["lon"] / TAMANIO_CELDA).round() * TAMANIO_CELDA).round(4)
+celdas = tuple(sorted(set(zip(pozos["celda_lat"], pozos["celda_lon"]))))
 
 inicio = fecha - timedelta(days=ventana - 1)
 try:
     lluvia, fuente = lluvia_por_celda(celdas, inicio, fecha)
 except Exception as e:
-    st.error(f"No se pudo consultar la lluvia en Open-Meteo ({e}). Revisá tu conexión a internet.")
+    st.error(f"No se pudo consultar la lluvia en Open-Meteo ({e}). Probá de nuevo en unos minutos.")
     st.stop()
 
 acumulado = lluvia.groupby(["celda_lat", "celda_lon"], as_index=False)["mm"].sum()
 pozos = pozos.merge(acumulado, on=["celda_lat", "celda_lon"], how="left").fillna({"mm": 0})
 pozos["riesgo"] = pozos["mm"].apply(lambda v: nivel_de_riesgo(v)[0])
 pozos["color"] = pozos["mm"].apply(lambda v: nivel_de_riesgo(v)[1])
-pozos["nombre"] = pozos["sigla"].astype(str) + " · " + pozos["empresa"].astype(str)
-pozos["detalle"] = (pozos["area"].astype(str) + "<br>Lluvia " + pozos["mm"].round(1).astype(str)
-                    + " mm → riesgo " + pozos["riesgo"])
-
-# ----------------------------------------------------------------------------
-# Encabezado y métricas
-# ----------------------------------------------------------------------------
-st.title("Riesgo hídrico en caminos y ríos · Vaca Muerta")
-st.caption(f"Lluvia acumulada del {inicio:%d/%m/%Y} al {fecha:%d/%m/%Y} (dato {fuente}). "
-           "Fuente: Open-Meteo. Pozos: Secretaría de Energía (datos.energia.gob.ar).")
-if es_ejemplo:
-    st.warning("Estás viendo **pozos de ejemplo**. Ejecutá `preparar_datos.py` en tu notebook para "
-               "generar `pozos_vaca_muerta.csv` y ponelo en la misma carpeta que esta app.")
-
-conteo = pozos["riesgo"].value_counts()
-columnas = st.columns(len(NIVELES))
-for col, (nombre, *_r) in zip(columnas, NIVELES):
-    col.metric(f"Pozos con riesgo {nombre.lower()}", f"{conteo.get(nombre, 0):,}")
-
-# ----------------------------------------------------------------------------
-# Mapa
-# ----------------------------------------------------------------------------
-capas = [pdk.Layer("ScatterplotLayer", data=pozos, get_position=["lon", "lat"], get_fill_color="color",
-                   get_radius=600, radius_min_pixels=2, radius_max_pixels=8, opacity=0.8, pickable=True)]
+pozos["nombre"] = "🛢️ " + pozos["sigla"].astype(str) + " · " + pozos["empresa"].astype(str)
+pozos["detalle"] = (pozos["area"].astype(str) + "<br>Lluvia: <b>" + pozos["mm"].round(1).astype(str)
+                    + " mm</b> → riesgo <b>" + pozos["riesgo"] + "</b>")
 
 rios_estado = None
 if ver_rios:
-    trazados = pd.DataFrame([{"nombre": n, "detalle": "Trazado aproximado",
-                              "path": [[lo, la] for la, lo in pts]} for n, pts in RIOS.items()])
-    capas.insert(0, pdk.Layer("PathLayer", data=trazados, get_path="path", get_color=[40, 110, 200],
-                              width_min_pixels=3, pickable=True))
     try:
         rios_estado = estado_rios(fecha)
-        colores = {"Normal": [40, 110, 200], "Alto": [240, 120, 30], "Crecida": [200, 30, 30]}
-        rios_estado["color"] = rios_estado["estado"].map(colores).apply(
-            lambda c: c if isinstance(c, list) else [150, 150, 150])
-        rios_estado["detalle"] = ("Caudal " + rios_estado["caudal_m3s"].round(0).astype(str)
-                                  + " m³/s<br>Estado: " + rios_estado["estado"])
-        capas.append(pdk.Layer("ScatterplotLayer", data=rios_estado, get_position=["lon", "lat"],
-                               get_fill_color="color", get_line_color=[255, 255, 255], stroked=True,
-                               line_width_min_pixels=2, get_radius=3000, radius_min_pixels=7,
-                               pickable=True))
     except Exception:
-        st.info("No se pudo consultar el caudal de los ríos; se muestran solo los trazados.")
-
-vista = pdk.ViewState(latitude=float(pozos["lat"].mean()), longitude=float(pozos["lon"].mean()),
-                      zoom=7.5)
-st.pydeck_chart(pdk.Deck(layers=capas, initial_view_state=vista, map_provider="carto", map_style="light",
-                         tooltip={"html": "<b>{nombre}</b><br>{detalle}"}), use_container_width=True)
+        rios_estado = None
 
 # ----------------------------------------------------------------------------
-# Tablas y gráficos
+# Encabezado
 # ----------------------------------------------------------------------------
-izq, der = st.columns([3, 2])
+tipo_dato = "🔮 Pronóstico" if fecha >= hoy else "📚 Dato histórico" if fuente == "histórico" else "🛰️ Dato reciente"
+st.markdown(f"""
+<div class="hero">
+  <h1>🌧️ Riesgo hídrico en Vaca Muerta</h1>
+  <p>Anticipá el estado de caminos y ríos según la lluvia pronosticada o registrada en cada zona de pozos.</p>
+  <div class="chips">
+    <span class="chip">📅 {inicio:%d/%m/%Y} → {fecha:%d/%m/%Y}</span>
+    <span class="chip">{tipo_dato}</span>
+    <span class="chip">🛢️ {len(pozos):,} pozos</span>
+    <span class="chip">🏢 {pozos['empresa'].nunique()} empresas</span>
+  </div>
+</div>
+""".replace(",", "."), unsafe_allow_html=True)
 
-with izq:
-    st.subheader("Áreas con más lluvia")
-    por_area = (pozos.groupby("area")
-                .agg(pozos=("idpozo", "count"), lluvia_mm=("mm", "max"), empresas=("empresa", "nunique"))
-                .sort_values("lluvia_mm", ascending=False))
-    por_area["riesgo"] = por_area["lluvia_mm"].apply(lambda v: nivel_de_riesgo(v)[0])
-    st.bar_chart(por_area.head(15)["lluvia_mm"], y_label="mm acumulados", x_label="Área")
-    st.dataframe(por_area, use_container_width=True)
+if es_ejemplo:
+    st.warning("Estás viendo **pozos de ejemplo**. Subí `pozos_vaca_muerta.csv` junto a la app para ver los reales.")
 
-with der:
-    st.subheader("Lluvia día por día")
-    diaria = lluvia.groupby("dia")["mm"].max().rename("máximo en la zona (mm)")
-    st.bar_chart(diaria)
-    if rios_estado is not None:
-        st.subheader("Estado de los ríos")
-        st.caption("Compara el caudal del día con el último año. Neuquén y Limay están regulados por represas.")
-        st.dataframe(rios_estado[["nombre", "caudal_m3s", "percentil", "estado"]].round(1),
-                     hide_index=True, use_container_width=True)
+conteo = pozos["riesgo"].value_counts()
+for col, (nombre, desde, hasta, color) in zip(st.columns(len(NIVELES)), NIVELES):
+    rango = f"≥ {desde:.0f} mm" if hasta > 1e8 else f"{desde:.0f} a {hasta:.0f} mm"
+    col.markdown(f"""
+    <div class="tarjeta" style="--c:{hexa(color)}">
+      <div class="rango">● {nombre.upper()} · {rango}</div>
+      <div class="num">{conteo.get(nombre, 0):,}</div>
+      <div class="txt">pozos con riesgo {nombre.lower()}</div>
+    </div>""".replace(",", "."), unsafe_allow_html=True)
 
-st.download_button("⬇️ Descargar pozos con su riesgo (CSV)",
-                   pozos.drop(columns=["color", "detalle", "nombre"]).to_csv(index=False).encode("utf-8"),
-                   file_name=f"riesgo_vaca_muerta_{fecha:%Y%m%d}.csv", mime="text/csv")
+st.write("")
+tab_mapa, tab_analisis, tab_ayuda = st.tabs(["🗺️ Mapa", "📊 Análisis", "❓ Cómo usar"])
+
+# ----------------------------------------------------------------------------
+# Pestaña Mapa
+# ----------------------------------------------------------------------------
+with tab_mapa:
+    capas = [pdk.Layer("ScatterplotLayer", data=pozos, get_position=["lon", "lat"], get_fill_color="color",
+                       get_radius=600, radius_min_pixels=3, radius_max_pixels=9, opacity=0.85,
+                       pickable=True, auto_highlight=True)]
+    if ver_rios:
+        trazados = pd.DataFrame([{"nombre": "🌊 " + n, "detalle": "Trazado aproximado",
+                                  "path": [[lo, la] for la, lo in pts]} for n, pts in RIOS.items()])
+        capas.insert(0, pdk.Layer("PathLayer", data=trazados, get_path="path", get_color=[40, 110, 200],
+                                  width_min_pixels=4, rounded=True, pickable=True))
+        if rios_estado is not None:
+            colores = {"Normal": [40, 110, 200], "Alto": [240, 120, 30], "Crecida": [200, 30, 30]}
+            rios_mapa = rios_estado.copy()
+            rios_mapa["color"] = rios_mapa["estado"].map(colores).apply(
+                lambda c: c if isinstance(c, list) else [150, 150, 150])
+            rios_mapa["nombre"] = "📍 " + rios_mapa["nombre"]
+            rios_mapa["detalle"] = ("Caudal: <b>" + rios_mapa["caudal_m3s"].round(0).astype(str)
+                                    + " m³/s</b><br>Estado: <b>" + rios_mapa["estado"] + "</b>")
+            capas.append(pdk.Layer("ScatterplotLayer", data=rios_mapa, get_position=["lon", "lat"],
+                                   get_fill_color="color", get_line_color=[255, 255, 255], stroked=True,
+                                   line_width_min_pixels=2, get_radius=3000, radius_min_pixels=8,
+                                   pickable=True))
+
+    estilos = {"Claro": "light", "Oscuro": "dark", "Calles": "road"}
+    vista = pdk.ViewState(latitude=float(pozos["lat"].mean()), longitude=float(pozos["lon"].mean()),
+                          zoom=7.3, pitch=0)
+    tooltip = {"html": "<b>{nombre}</b><br>{detalle}",
+               "style": {"backgroundColor": "#1d3557", "color": "white", "fontSize": "13px",
+                         "borderRadius": "8px", "padding": "8px 10px"}}
+    st.pydeck_chart(pdk.Deck(layers=capas, initial_view_state=vista, map_provider="carto",
+                             map_style=estilos[estilo], tooltip=tooltip),
+                    use_container_width=True, height=560)
+
+    items = "".join(f"<span><span class='punto' style='background:{hexa(c)}'></span>{n}</span>"
+                    for n, _d, _h, c in NIVELES)
+    if ver_rios:
+        items += "<span><span class='linea'></span>Ríos (trazado aproximado)</span>"
+    st.markdown(f"<div class='leyenda'>{items}</div>", unsafe_allow_html=True)
+    st.caption("Pasá el mouse sobre un pozo o un punto de río para ver el detalle.")
+
+# ----------------------------------------------------------------------------
+# Pestaña Análisis
+# ----------------------------------------------------------------------------
+with tab_analisis:
+    dominio = [n for n, *_r in NIVELES]
+    rango_col = [hexa(c) for *_r, c in NIVELES]
+    escala = alt.Scale(domain=dominio, range=rango_col)
+
+    izq, der = st.columns([3, 2], gap="large")
+    with izq:
+        st.markdown("#### 🏞️ Áreas con más lluvia")
+        por_area = (pozos.groupby("area", as_index=False)
+                    .agg(pozos=("idpozo", "count"), lluvia_mm=("mm", "max"), empresas=("empresa", "nunique"))
+                    .sort_values("lluvia_mm", ascending=False))
+        por_area["riesgo"] = por_area["lluvia_mm"].apply(lambda v: nivel_de_riesgo(v)[0])
+        graf = (alt.Chart(por_area.head(15)).mark_bar(cornerRadiusEnd=4)
+                .encode(x=alt.X("lluvia_mm:Q", title="Lluvia acumulada (mm)"),
+                        y=alt.Y("area:N", sort="-x", title=None),
+                        color=alt.Color("riesgo:N", scale=escala, title="Riesgo"),
+                        tooltip=["area", "pozos", alt.Tooltip("lluvia_mm", format=".1f"), "riesgo"])
+                .properties(height=420))
+        st.altair_chart(graf, use_container_width=True)
+
+    with der:
+        st.markdown("#### 📆 Lluvia día por día")
+        diaria = lluvia.groupby("dia", as_index=False)["mm"].max()
+        diaria["dia"] = pd.to_datetime(diaria["dia"])
+        graf_dia = (alt.Chart(diaria).mark_bar(color="#2a6f97", cornerRadiusEnd=4)
+                    .encode(x=alt.X("dia:T", title=None, axis=alt.Axis(format="%d/%m")),
+                            y=alt.Y("mm:Q", title="Máximo en la zona (mm)"),
+                            tooltip=[alt.Tooltip("dia:T", format="%d/%m/%Y"),
+                                     alt.Tooltip("mm:Q", format=".1f")])
+                    .properties(height=200))
+        st.altair_chart(graf_dia, use_container_width=True)
+
+        st.markdown("#### 🌊 Estado de los ríos")
+        if rios_estado is not None:
+            st.dataframe(rios_estado[["nombre", "caudal_m3s", "percentil", "estado"]].round(1),
+                         hide_index=True, use_container_width=True,
+                         column_config={"nombre": "Punto", "caudal_m3s": "Caudal (m³/s)",
+                                        "percentil": st.column_config.ProgressColumn(
+                                            "Comparado con el año", min_value=0, max_value=100, format="%d%%"),
+                                        "estado": "Estado"})
+            st.caption("Neuquén y Limay están regulados por represas.")
+        else:
+            st.info("Activá *Mostrar ríos y caudales* en la barra lateral para ver este dato.")
+
+    st.markdown("#### 📋 Detalle por área")
+    st.dataframe(por_area, hide_index=True, use_container_width=True,
+                 column_config={"area": "Área", "pozos": "Pozos", "empresas": "Empresas",
+                                "lluvia_mm": st.column_config.NumberColumn("Lluvia (mm)", format="%.1f"),
+                                "riesgo": "Riesgo"})
+    st.download_button("⬇️ Descargar pozos con su riesgo (CSV)",
+                       pozos.drop(columns=["color", "detalle", "nombre"]).to_csv(index=False).encode("utf-8"),
+                       file_name=f"riesgo_vaca_muerta_{fecha:%Y%m%d}.csv", mime="text/csv",
+                       type="primary")
+
+# ----------------------------------------------------------------------------
+# Pestaña Cómo usar
+# ----------------------------------------------------------------------------
+with tab_ayuda:
+    pasos = [
+        ("📅 Elegí la fecha", "En la barra lateral. Puede ser del pasado o hasta 15 días adelante (pronóstico)."),
+        ("🌧️ Definí los días", "Cuántos días de lluvia sumar hasta esa fecha. Más días = más agua acumulada en el suelo."),
+        ("🏢 Filtrá tu empresa", "Elegí una o varias operadoras para ver solo sus pozos."),
+        ("🗺️ Leé el mapa", "Cada punto es un pozo, coloreado por riesgo. Los puntos grandes sobre los ríos indican su caudal."),
+    ]
+    for col, (i, (titulo, texto)) in zip(st.columns(4), enumerate(pasos, 1)):
+        col.markdown(f"<div class='paso'><div class='n'>{i}</div><h5>{titulo}</h5><p>{texto}</p></div>",
+                     unsafe_allow_html=True)
+    st.write("")
+    st.markdown("""
+**¿Cómo se calcula el riesgo?** Se suma la lluvia de los días elegidos en cada zona (celdas de ~25 km)
+y se clasifica según los niveles de las tarjetas de arriba. Como la región es árida (unos 150–200 mm por año),
+25 mm en pocos días ya pueden volver intransitables los caminos de tierra y las bardas.
+
+**¿Y los ríos?** Se compara el caudal del día con el del último año: si está entre el 10 % más alto se marca
+como *crecida*.
+
+**Fuentes:** pozos de la Secretaría de Energía (datos.energia.gob.ar) · lluvia y caudales de
+[Open-Meteo](https://open-meteo.com) (modelo GloFAS para ríos).
+""")
